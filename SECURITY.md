@@ -17,8 +17,6 @@
 
 The code must never write any of these to logs, errors or alerts. A change or bug that does is a security issue: report it privately.
 
-Known exception: the database driver's parse error may echo part of a malformed `DATABASE_URL`, password included. Use a hex password, see [Environment variables](docs/configuration.md#environment-variables).
-
 ## Scope
 
 - In scope: the code in this repo.

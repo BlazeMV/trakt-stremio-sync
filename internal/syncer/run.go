@@ -21,12 +21,14 @@ import (
 )
 
 type StremioAPI interface {
+	UserID(ctx context.Context) (string, error)
 	Meta(ctx context.Context) (map[string]time.Time, error)
 	Get(ctx context.Context, ids []string) ([]stremio.Item, error)
 	Put(ctx context.Context, items []stremio.Item) error
 }
 
 type TraktAPI interface {
+	UserID(ctx context.Context) (string, error)
 	WatchedShows(ctx context.Context) ([]trakt.WatchedShow, error)
 	WatchedMovies(ctx context.Context) ([]trakt.WatchedMovie, error)
 	ShowByIMDB(ctx context.Context, imdb string) (trakt.IDs, bool, error)
@@ -40,6 +42,8 @@ type CinemetaAPI interface {
 }
 
 type Store interface {
+	Accounts(ctx context.Context) (store.Accounts, error)
+	PinAccounts(ctx context.Context, a store.Accounts) error
 	ShowMap(ctx context.Context, imdb string) (store.ShowMap, bool, error)
 	SaveShowMap(ctx context.Context, sm store.ShowMap, ms []mapping.Match) error
 	Matches(ctx context.Context, imdbs []string) ([]mapping.Match, error)
@@ -158,6 +162,9 @@ func (r *Runner) Cycle(ctx context.Context, o Opts) (Report, error) {
 }
 
 func (c *cycle) compute(ctx context.Context) (Actions, map[string]*edit, error) {
+	if err := c.checkAccounts(ctx); err != nil {
+		return Actions{}, nil, err
+	}
 	if err := c.readStremio(ctx); err != nil {
 		return Actions{}, nil, err
 	}
@@ -206,8 +213,8 @@ func (c *cycle) compute(ctx context.Context) (Actions, map[string]*edit, error) 
 		if guarded {
 			c.rep.Guarded = true
 			c.issues[alert.GuardKey] = alert.Issue{Key: alert.GuardKey, Group: alert.GuardKey, Title: "Delete guard",
-				Line: fmt.Sprintf("Delete guard held %d removals. Apply with: worker once --allow-deletes", len(blocked))}
-			c.log.Warn("delete guard: removals held, run `once --allow-deletes` to apply them", "count", len(blocked), "keys", blocked)
+				Line: fmt.Sprintf("Delete guard held %d removals. Review with: worker once --dry-run --allow-deletes, then apply with: worker once --allow-deletes", len(blocked))}
+			c.log.Warn("delete guard: removals held, review with `once --dry-run --allow-deletes`, then apply with `once --allow-deletes`", "count", len(blocked), "keys", blocked)
 		}
 	}
 
@@ -224,6 +231,35 @@ func (c *cycle) compute(ctx context.Context) (Actions, map[string]*edit, error) 
 	}
 	c.logPlan(a, edits)
 	return a, edits, nil
+}
+
+func (c *cycle) checkAccounts(ctx context.Context) error {
+	var cur store.Accounts
+	var err error
+	if cur.Stremio, err = c.Stremio.UserID(ctx); err != nil {
+		return err
+	}
+	if cur.Trakt, err = c.Trakt.UserID(ctx); err != nil {
+		return err
+	}
+	pin, err := c.Store.Accounts(ctx)
+	if err != nil {
+		return err
+	}
+	var changed []error
+	if pin.Stremio != "" && pin.Stremio != cur.Stremio {
+		changed = append(changed, errors.New("stremio account changed: STREMIO_AUTH_KEY is for another account than this database synced"))
+	}
+	if pin.Trakt != "" && pin.Trakt != cur.Trakt {
+		changed = append(changed, errors.New("trakt account changed: Trakt is linked to another account than this database synced"))
+	}
+	if len(changed) > 0 {
+		return errors.Join(changed...)
+	}
+	if pin != cur && !c.o.DryRun {
+		return c.Store.PinAccounts(ctx, cur)
+	}
+	return nil
 }
 
 func (c *cycle) readStremio(ctx context.Context) error {
@@ -303,7 +339,7 @@ func (c *cycle) readForeign(ctx context.Context, ids []string) {
 	if err != nil {
 		c.log.Warn("cannot read non-IMDb items, keeping their last issues", "err", err)
 		if c.Kitsu != nil {
-			ids = append(ids, alert.KitsuGuardKey, kitsuPassKey)
+			ids = append(ids, alert.KitsuGuardKey, kitsuPassKey, kitsuAddonKey)
 			slices.Sort(ids)
 		}
 		c.keepIssues(ctx, ids)
@@ -582,9 +618,9 @@ func (c *cycle) hold(ctx context.Context, a Actions, untickHold map[string]bool)
 		return a, nil
 	}
 	for k := range blocked {
-		c.flag(c.issue(k, itemOf(k), c.label(k)+": removal held until the episode list settles"))
+		c.flag(c.issue(k, itemOf(k), c.label(k)+": removal held: the show's episode lists don't line up"))
 	}
-	c.log.Warn("holding removals until the episode mapping settles", "keys", slices.Sorted(maps.Keys(blocked)))
+	c.log.Warn("holding removals while episode lists don't line up", "keys", slices.Sorted(maps.Keys(blocked)))
 	return without(a, blocked), nil
 }
 
@@ -730,7 +766,7 @@ func (c *cycle) logPlan(a Actions, edits map[string]*edit) {
 		msg = "would apply"
 	}
 	group := map[string]map[string][]string{}
-	for name, keys := range map[string][]string{"tick": a.Tick, "untick": a.Untick, "add_trakt": a.AddTrakt, "remove_trakt": a.RemoveTrakt} {
+	for name, keys := range map[string][]string{"mark_stremio": a.Tick, "unmark_stremio": a.Untick, "add_trakt": a.AddTrakt, "remove_trakt": a.RemoveTrakt} {
 		for _, k := range keys {
 			id, short, _ := strings.Cut(k, ":")
 			if group[id] == nil {
@@ -988,12 +1024,12 @@ func (c *cycle) edited(ctx context.Context, id string, e *edit, fresh map[string
 	}
 	r.done = true
 	if !changed {
-		r.snap = store.Snapshot{ID: id, MTime: it.MTime, Ticks: ticks, TimeOffset: it.State.TimeOffset, VideoID: it.State.VideoID, Removed: it.Removed}
+		r.snap = store.Snapshot{ID: id, MTime: it.MTime, Ticks: ticks, Removed: it.Removed}
 		return r, nil
 	}
 	it.MTime = c.now
 	r.item, r.put = it, true
-	r.snap = store.Snapshot{ID: id, MTime: c.now, Ticks: ticks, TimeOffset: it.State.TimeOffset, VideoID: it.State.VideoID, Removed: it.Removed}
+	r.snap = store.Snapshot{ID: id, MTime: c.now, Ticks: ticks, Removed: it.Removed}
 	return r, nil
 }
 
@@ -1040,8 +1076,7 @@ func (c *cycle) save(ctx context.Context, a Actions, edits map[string]*edit, out
 		if li.fetched == nil || dirty[id] || edits[id] != nil {
 			continue
 		}
-		snaps = append(snaps, store.Snapshot{ID: id, MTime: li.mtime, Ticks: li.ticks,
-			TimeOffset: li.fetched.State.TimeOffset, VideoID: li.fetched.State.VideoID, Removed: li.removed})
+		snaps = append(snaps, store.Snapshot{ID: id, MTime: li.mtime, Ticks: li.ticks, Removed: li.removed})
 	}
 	if len(pairs) > 0 {
 		if err := c.Store.SavePairs(ctx, pairs); err != nil {

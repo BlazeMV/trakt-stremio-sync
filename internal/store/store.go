@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	neturl "net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,21 +41,35 @@ type Pair struct {
 }
 
 type Snapshot struct {
-	ID         string
-	MTime      time.Time
-	Ticks      []string
-	TimeOffset int64
-	VideoID    string
-	Removed    bool
+	ID      string
+	MTime   time.Time
+	Ticks   []string
+	Removed bool
 }
+
+type Accounts struct{ Stremio, Trakt string }
 
 type KitsuState struct {
 	ID                    string
 	Marks, Pending, Trakt []string
 }
 
+var errBadURL = errors.New("postgres: DATABASE_URL doesn't parse as a URL (details hidden: they could show the password)")
+
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	// A password with /, ?, # or @ spills into the host or database name, which pgx's errors show.
+	u, err := neturl.Parse(url)
+	if err != nil || strings.Contains(u.Opaque+u.Host+u.Path+u.RawQuery+u.Fragment, "@") {
+		return nil, errBadURL
+	}
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, errBadURL
+	}
+	if pw, ok := u.User.Password(); ok && pw != cfg.ConnConfig.Password {
+		return nil, errBadURL
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -193,13 +209,13 @@ func (s *Store) SavePairs(ctx context.Context, ps []Pair) error {
 }
 
 func (s *Store) Snapshots(ctx context.Context) (map[string]Snapshot, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, mtime, ticks, time_offset, video_id, removed FROM stremio_snapshot`)
+	rows, err := s.pool.Query(ctx, `SELECT id, mtime, ticks, removed FROM stremio_snapshot`)
 	if err != nil {
 		return nil, err
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Snapshot, error) {
 		var sn Snapshot
-		err := r.Scan(&sn.ID, &sn.MTime, &sn.Ticks, &sn.TimeOffset, &sn.VideoID, &sn.Removed)
+		err := r.Scan(&sn.ID, &sn.MTime, &sn.Ticks, &sn.Removed)
 		return sn, err
 	})
 	if err != nil {
@@ -220,9 +236,9 @@ func (s *Store) SaveSnapshots(ctx context.Context, sns []Snapshot) error {
 				ticks = []string{}
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO stremio_snapshot (id, mtime, ticks, time_offset, video_id, removed) VALUES ($1, $2, $3, $4, $5, $6)
-				ON CONFLICT (id) DO UPDATE SET mtime = $2, ticks = $3, time_offset = $4, video_id = $5, removed = $6`,
-				sn.ID, sn.MTime, ticks, sn.TimeOffset, sn.VideoID, sn.Removed); err != nil {
+				INSERT INTO stremio_snapshot (id, mtime, ticks, removed) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (id) DO UPDATE SET mtime = $2, ticks = $3, removed = $4`,
+				sn.ID, sn.MTime, ticks, sn.Removed); err != nil {
 				return err
 			}
 		}
@@ -269,6 +285,29 @@ func nonNil(a []string) []string {
 		return []string{}
 	}
 	return a
+}
+
+func (s *Store) Accounts(ctx context.Context) (Accounts, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key, value FROM meta WHERE key IN ('stremio_user', 'trakt_user')`)
+	if err != nil {
+		return Accounts{}, err
+	}
+	var a Accounts
+	var key, value string
+	_, err = pgx.ForEachRow(rows, []any{&key, &value}, func() error {
+		if key == "stremio_user" {
+			a.Stremio = value
+		} else {
+			a.Trakt = value
+		}
+		return nil
+	})
+	return a, err
+}
+
+func (s *Store) PinAccounts(ctx context.Context, a Accounts) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO meta (key, value) VALUES ('stremio_user', $1), ('trakt_user', $2) ON CONFLICT (key) DO NOTHING`, a.Stremio, a.Trakt)
+	return err
 }
 
 func (s *Store) Reset(ctx context.Context) error {

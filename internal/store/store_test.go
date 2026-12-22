@@ -120,7 +120,7 @@ func TestSnapshotsRoundTrip(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	in := []Snapshot{
-		{ID: "tt9000008", MTime: ts, Ticks: []string{"tt9000008:3:4", "tt9000008:3:5"}, TimeOffset: 120, VideoID: "tt9000008:3:5", Removed: true},
+		{ID: "tt9000008", MTime: ts, Ticks: []string{"tt9000008:3:4", "tt9000008:3:5"}, Removed: true},
 		{ID: "tt9000002", MTime: ts},
 	}
 	if err := s.SaveSnapshots(ctx, in); err != nil {
@@ -131,10 +131,10 @@ func TestSnapshotsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := got["tt9000008"]
-	if !slices.Equal(a.Ticks, in[0].Ticks) || a.TimeOffset != 120 || a.VideoID != in[0].VideoID || !a.MTime.Equal(ts) || !a.Removed {
+	if !slices.Equal(a.Ticks, in[0].Ticks) || !a.MTime.Equal(ts) || !a.Removed {
 		t.Errorf("snapshot = %+v", a)
 	}
-	if b := got["tt9000002"]; len(b.Ticks) != 0 || b.VideoID != "" || b.Removed {
+	if b := got["tt9000002"]; len(b.Ticks) != 0 || b.Removed {
 		t.Errorf("snapshot = %+v", b)
 	}
 	if err := s.Reset(ctx); err != nil {
@@ -295,5 +295,26 @@ func TestKitsuStatesRoundTrip(t *testing.T) {
 	}
 	if got, err := s.KitsuStates(ctx); err != nil || len(got) != 0 {
 		t.Errorf("after reset: %v, err = %v", got, err)
+	}
+}
+
+func TestAccountsPin(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if a, err := s.Accounts(ctx); err != nil || a != (Accounts{}) {
+		t.Fatalf("empty: %+v %v", a, err)
+	}
+	want := Accounts{Stremio: "s1", Trakt: "t1"}
+	if err := s.PinAccounts(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PinAccounts(ctx, Accounts{Stremio: "s2", Trakt: "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reset(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.Accounts(ctx); err != nil || a != want {
+		t.Errorf("accounts = %+v %v, want %+v", a, err, want)
 	}
 }

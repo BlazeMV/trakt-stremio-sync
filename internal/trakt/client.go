@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -237,6 +238,23 @@ func (c *Client) WatchedMovies(ctx context.Context) ([]WatchedMovie, error) {
 		out[i] = WatchedMovie{Movie: r.Movie.IDs, Title: r.Movie.Title, Plays: r.Plays, LastWatchedAt: r.LastWatchedAt}
 	}
 	return out, nil
+}
+
+func (c *Client) UserID(ctx context.Context) (string, error) {
+	var s struct {
+		User struct {
+			IDs struct {
+				UUID string `json:"uuid"`
+			} `json:"ids"`
+		} `json:"user"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/users/settings", nil, &s); err != nil {
+		return "", err
+	}
+	if s.User.IDs.UUID == "" {
+		return "", errors.New("trakt GET /users/settings: no user uuid")
+	}
+	return s.User.IDs.UUID, nil
 }
 
 func (c *Client) ShowByIMDB(ctx context.Context, imdb string) (IDs, bool, error) {

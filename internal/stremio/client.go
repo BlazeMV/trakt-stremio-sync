@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -24,7 +25,7 @@ type Client struct {
 
 func (c *Client) Meta(ctx context.Context) (map[string]time.Time, error) {
 	var rows [][2]json.RawMessage
-	if err := c.call(ctx, "datastoreMeta", nil, &rows); err != nil {
+	if err := c.call(ctx, "datastoreMeta", map[string]any{"collection": collection}, &rows); err != nil {
 		return nil, err
 	}
 	out := make(map[string]time.Time, len(rows))
@@ -59,18 +60,31 @@ func (c *Client) Get(ctx context.Context, ids []string) ([]Item, error) {
 		return nil, nil
 	}
 	var items []Item
-	err := c.call(ctx, "datastoreGet", map[string]any{"ids": ids, "all": false}, &items)
+	err := c.call(ctx, "datastoreGet", map[string]any{"collection": collection, "ids": ids, "all": false}, &items)
 	return items, err
 }
 
 func (c *Client) Put(ctx context.Context, items []Item) error {
 	for start := 0; start < len(items); start += putBatch {
 		batch := items[start:min(start+putBatch, len(items))]
-		if err := c.call(ctx, "datastorePut", map[string]any{"changes": batch}, nil); err != nil {
+		if err := c.call(ctx, "datastorePut", map[string]any{"collection": collection, "changes": batch}, nil); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *Client) UserID(ctx context.Context) (string, error) {
+	var u struct {
+		ID string `json:"_id"`
+	}
+	if err := c.call(ctx, "getUser", map[string]any{"type": "GetUser"}, &u); err != nil {
+		return "", err
+	}
+	if u.ID == "" {
+		return "", errors.New("stremio getUser: no user id")
+	}
+	return u.ID, nil
 }
 
 type apiError struct {
@@ -79,7 +93,7 @@ type apiError struct {
 }
 
 func (c *Client) call(ctx context.Context, method string, args map[string]any, result any) error {
-	body := map[string]any{"authKey": c.AuthKey, "collection": collection}
+	body := map[string]any{"authKey": c.AuthKey}
 	for k, v := range args {
 		body[k] = v
 	}

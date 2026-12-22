@@ -31,7 +31,7 @@ Run them as `docker compose run --rm worker <command>`. Leaving out the command 
 ```
 usage: worker <command>
   migrate                                             apply database migrations
-  auth                                                link Trakt in the browser (paste the code back)
+  auth                                                link Trakt in the browser (paste back the URL it lands on)
   run                                                 sync every SYNC_INTERVAL
   once [--dry-run] [--allow-deletes] [--allow-adds]   one sync cycle
   healthcheck                                         fail if the last good cycle is too old
@@ -53,7 +53,7 @@ usage: worker <command>
   - clears Kitsu state: Kitsu and MAL marks go both ways again, so a mark still on a Kitsu entry is added back to Trakt even if you un-marked it on Trakt
   - retries adds Trakt didn't recognise
   - restarts `ALERT_DELAY` for open issues
-  - keeps the Trakt link, the ignore list and the episode matches
+  - keeps the Trakt link, the ignore list, the episode matches and the [remembered accounts](how-it-works.md#a-sync-cycle)
 - `ignore add <key>...`: stops alerting about a key or a whole show or item id. Which keys work: [Ignoring issues](how-it-works.md#ignoring-issues).
 - `ignore remove <key>...`: alerts about it again.
 - `ignore list`: prints the ignored keys, then the open issues from the last sync that aren't ignored.

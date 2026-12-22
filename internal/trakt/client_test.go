@@ -350,3 +350,22 @@ func TestWatchedMoviesPaginates(t *testing.T) {
 		t.Errorf("movies = %+v", movies)
 	}
 }
+
+func TestUserID(t *testing.T) {
+	body := `{"user":{"username":"someone","ids":{"slug":"someone","uuid":"b6589fc6ab0dc82cf12099d1c2d40ab994e8410c"}},"account":{}}`
+	f := &fake{route: func(c call, n int) (int, string, http.Header) {
+		if c.path != "/users/settings" {
+			t.Errorf("path = %s", c.path)
+		}
+		return 200, body, nil
+	}}
+	srv := f.start(t)
+	c := newClient(srv, authed(), now)
+	if id, err := c.UserID(context.Background()); err != nil || id != "b6589fc6ab0dc82cf12099d1c2d40ab994e8410c" {
+		t.Errorf("id = %q, err = %v", id, err)
+	}
+	body = `{"user":{"username":"someone","ids":{"slug":"someone"}}}`
+	if _, err := c.UserID(context.Background()); err == nil {
+		t.Error("no error without a uuid")
+	}
+}

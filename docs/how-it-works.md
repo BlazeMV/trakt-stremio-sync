@@ -15,6 +15,7 @@ Settings named here go in `.env`, see [Configuration](configuration.md#environme
 - Steps 1 to 5 are the main sync. It syncs the library entries with IMDb ids, like `tt1234567`: IMDb entries for short.
 - `run` starts a cycle every `SYNC_INTERVAL`. Only one sync runs at a time, see [Commands](configuration.md#commands).
 - A failed read writes nothing. A failed write keeps what was already applied, and the next cycle does the rest without adding plays twice.
+- The first cycle that isn't a dry run remembers the Stremio and Trakt accounts it synced. A later cycle, dry runs included, that finds another account on either side fails before step 1 with `stremio account changed` or `trakt account changed` ([Troubleshooting](troubleshooting.md#accounts)).
 
 ## Sync rules
 
@@ -64,7 +65,7 @@ Anime added through the Kitsu addon lives on library entries with `kitsu:` or `m
 - **Several entries.** A Trakt play is marked on every Kitsu or MAL entry it maps to, removed entries included. A mark on a Kitsu entry reaches the IMDb entry one cycle later, through Trakt, because the pass runs after the main sync and leaves it untouched.
 - **Outdated copies.** Stremio apps upload the whole entry on every change, as with [IMDb entries](#sync-rules), so a change to a Kitsu entry that both adds and drops marks is an outdated copy from another device. Its new marks still reach Trakt, and its dropped marks that are watched on Trakt are marked again. A change that only drops marks is a real un-mark, whatever its shape, and isn't undone.
 - **Add guard.** If a cycle has more than `KITSU_ADD_LIMIT` new Trakt adds, it holds all of them and raises a `kitsu-guard` alert, so a mass add to your Trakt history waits for your review, like the [delete guard](#delete-guard). The rest of the pass still runs, and the held marks travel once you let them: raise the limit, or apply them with `once --allow-adds`.
-- **Addon down.** The Kitsu pass never breaks or delays the main sync, which still runs. An entry the addon (or Cinemeta) can't serve uses data the worker fetched earlier, if it has some, or is skipped with a warning and tried again next cycle. A `mal:` id the addon answers with an error is skipped this way every cycle and raises no alert. A Trakt, Stremio, Cinemeta or database error anywhere else in the pass skips the whole pass for that cycle and raises a `kitsu-pass` [issue](#alerts).
+- **Addon down.** The Kitsu pass never breaks or delays the main sync, which still runs. An entry the addon (or Cinemeta) can't serve uses data the worker fetched earlier, if it has some, or is skipped with a warning and tried again next cycle. A `mal:` id the addon answers with an error is skipped this way every cycle and raises no alert of its own. If every request to the addon in a cycle fails, for example when it's down or refuses the worker, and no entry has addon data from the last 12 hours, that's a `kitsu-addon` [issue](#alerts). A Trakt, Stremio, Cinemeta or database error anywhere else in the pass skips the whole pass for that cycle and raises a `kitsu-pass` [issue](#alerts).
 - **Timing.** The worker caches the addon's data for 12 hours, so:
   - A Trakt play of an episode the addon added since its last fetch can take up to 12 hours to be marked on a Kitsu entry.
   - A new Kitsu mark can take up to 30 minutes to reach Trakt while episode matching refreshes, or up to 12 hours if the addon listed the episode before Cinemeta had it.
@@ -83,7 +84,9 @@ Problems that need you are collected each cycle as issues:
 - a removal held because a show's episode lists don't line up
 - the delete guard holding removals
 - the Kitsu add guard holding Trakt adds
+- the Kitsu addon failing every request in a cycle, with no entry fetched in the last 12 hours
 - the Kitsu pass failing (details in the worker log)
+- sync cycles failing, with the latest error (`sync-failed`). Until a cycle succeeds, the other issues stay as they were.
 
 When they alert:
 
@@ -91,7 +94,7 @@ When they alert:
 - While it stays open, it repeats every `ALERT_INTERVAL`.
 - Both guards skip the delay and alert in the cycle they trip.
 - An issue that clears and comes back later counts as new.
-- Alerts go out at the end of each cycle in `run` and `once`, but not after a failed cycle or a [dry run](configuration.md#commands).
+- Alerts go out at the end of each cycle in `run` and `once`, failed ones included, but not after a [dry run](configuration.md#commands).
 
 The message:
 
@@ -106,7 +109,7 @@ The message:
 - You can ignore one issue by the key its alert's ignore line shows, like `tt1234567:1:5`.
 - Or a whole show or item id, like `tt1234567` or `kitsu:1234`. That covers every issue under it, about the Stremio side or the Trakt side.
 - You can add a key before it ever shows up.
-- `guard` and `kitsu-guard` can't be ignored: held removals or adds need action.
+- `guard`, `kitsu-guard` and `sync-failed` can't be ignored: held removals or adds, or a failing sync, need action.
 - `ignore add`, `ignore remove` and `ignore list`: see [Commands](configuration.md#commands).
 
 ## Caveats

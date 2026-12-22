@@ -31,8 +31,8 @@ func ignore(ctx context.Context, st *store.Store, sub string, keys []string, out
 	switch sub {
 	case "add":
 		for _, k := range keys {
-			if alert.IsGuard(k) {
-				return guardRefusal(k)
+			if alert.Unignorable(k) {
+				return refusal(k)
 			}
 		}
 		if err := st.Ignore(ctx, keys, time.Now()); err != nil {
@@ -51,11 +51,14 @@ func ignore(ctx context.Context, st *store.Store, sub string, keys []string, out
 	return nil
 }
 
-func guardRefusal(key string) error {
-	if key == alert.KitsuGuardKey {
+func refusal(key string) error {
+	switch key {
+	case alert.FailedKey:
+		return errors.New("sync-failed can't be ignored: cycles are failing; fix the error in the alert or the log")
+	case alert.KitsuGuardKey:
 		return errors.New("kitsu-guard can't be ignored: held Trakt adds need action; raise KITSU_ADD_LIMIT or run `once --allow-adds`")
 	}
-	return errors.New("guard can't be ignored: held removals need action; check the log, then run `once --allow-deletes`")
+	return errors.New("guard can't be ignored: held removals need action; review with `once --dry-run --allow-deletes`, then apply with `once --allow-deletes`")
 }
 
 func ignoreList(ctx context.Context, st *store.Store, out io.Writer) error {

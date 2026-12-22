@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,11 @@ type fakeStremio struct {
 	onGet  func(call int)
 	getErr func(ids []string) error
 	hide   map[string]bool
+	user   string
+}
+
+func (f *fakeStremio) UserID(context.Context) (string, error) {
+	return cmp.Or(f.user, "stremio-user-1"), nil
 }
 
 func (f *fakeStremio) Meta(context.Context) (map[string]time.Time, error) {
@@ -80,6 +86,11 @@ type fakeTrakt struct {
 	addErr   error
 	unknown  map[string]bool
 	epCalls  int
+	user     string
+}
+
+func (f *fakeTrakt) UserID(context.Context) (string, error) {
+	return cmp.Or(f.user, "trakt-user-1"), nil
 }
 
 func (f *fakeTrakt) WatchedShows(context.Context) ([]trakt.WatchedShow, error) {
@@ -173,6 +184,15 @@ type memStore struct {
 	kitsu    map[string]store.KitsuState
 	kitsuErr error
 	writes   int
+	accounts store.Accounts
+}
+
+func (m *memStore) Accounts(context.Context) (store.Accounts, error) { return m.accounts, nil }
+
+func (m *memStore) PinAccounts(_ context.Context, a store.Accounts) error {
+	m.accounts.Stremio = cmp.Or(m.accounts.Stremio, a.Stremio)
+	m.accounts.Trakt = cmp.Or(m.accounts.Trakt, a.Trakt)
+	return nil
 }
 
 func (m *memStore) Issues(context.Context) (map[string]alert.State, error) {
@@ -602,7 +622,7 @@ func TestCycleIssuesGuard(t *testing.T) {
 	rep := w.mustCycle(Opts{})
 
 	want := []alert.Issue{{Key: alert.GuardKey, Group: alert.GuardKey, Title: "Delete guard",
-		Line: "Delete guard held 26 removals. Apply with: worker once --allow-deletes"}}
+		Line: "Delete guard held 26 removals. Review with: worker once --dry-run --allow-deletes, then apply with: worker once --allow-deletes"}}
 	if !slices.Equal(rep.Issues, want) {
 		t.Errorf("issues = %+v", rep.Issues)
 	}
@@ -851,6 +871,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 	w.st.items[showOne] = w.seriesItem(showOne, w.now.Add(-time.Hour), vid(showOne, 3, 4))
 	w.tr.plays[w.traktEp(showOne, 6)] = 1
 	w.tr.plays[w.traktEp("tt9000006", 1)] = 1
+	w.logs = &bytes.Buffer{}
 
 	rep := w.mustCycle(Opts{DryRun: true})
 
@@ -859,6 +880,9 @@ func TestDryRunWritesNothing(t *testing.T) {
 	}
 	if rep.Ticked != 2 || rep.Added != 1 || rep.Created != 1 {
 		t.Errorf("report = %+v", rep)
+	}
+	if logs := w.logs.String(); !strings.Contains(logs, `msg="would apply"`) || !strings.Contains(logs, " mark_stremio=") || !strings.Contains(logs, " add_trakt=") {
+		t.Errorf("plan log:\n%s", logs)
 	}
 }
 
@@ -1115,5 +1139,48 @@ func TestCycleItemMissingFromMetaIsLeftAlone(t *testing.T) {
 	w.now = w.now.Add(5 * time.Minute)
 	if rep := w.mustCycle(Opts{}); rep.Removed+rep.Unticked+rep.Ticked+rep.Added != 0 {
 		t.Errorf("after it returns: %+v", rep)
+	}
+}
+
+func TestCycleAccountPin(t *testing.T) {
+	w := newWorld(t)
+	w.exampleShowOne()
+	w.tr.plays[w.traktEp(showOne, 4)] = 1
+
+	w.mustCycle(Opts{DryRun: true})
+	if w.db.accounts != (store.Accounts{}) {
+		t.Errorf("dry run pinned %+v", w.db.accounts)
+	}
+	w.mustCycle(Opts{})
+	pinned := store.Accounts{Stremio: "stremio-user-1", Trakt: "trakt-user-1"}
+	if w.db.accounts != pinned {
+		t.Errorf("pinned %+v, want %+v", w.db.accounts, pinned)
+	}
+
+	w.tr.plays[w.traktEp(showOne, 5)] = 1
+	for _, tc := range []struct{ stremio, trakt, want string }{
+		{"stremio-user-2", "", "stremio account changed"},
+		{"", "trakt-user-2", "trakt account changed"},
+	} {
+		w.st.user, w.tr.user = tc.stremio, tc.trakt
+		puts, adds := len(w.st.puts), len(w.tr.adds)
+		for _, o := range []Opts{{DryRun: true}, {}} {
+			if _, err := w.cycle(o); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s, dry run %v: err = %v", tc.want, o.DryRun, err)
+			}
+		}
+		if len(w.st.puts) != puts || len(w.tr.adds) != adds {
+			t.Errorf("%s: cycle wrote", tc.want)
+		}
+		if w.db.accounts != pinned {
+			t.Errorf("%s: pin changed to %+v", tc.want, w.db.accounts)
+		}
+	}
+
+	w.st.user, w.tr.user = "", ""
+	puts := len(w.st.puts)
+	w.mustCycle(Opts{})
+	if len(w.st.puts) == puts {
+		t.Error("nothing synced once the accounts matched again")
 	}
 }

@@ -84,7 +84,7 @@ func TestMessage(t *testing.T) {
 		t.Errorf("one:\n%q\nwant\n%q", got, want)
 	}
 
-	guard := Issue{Key: GuardKey, Group: GuardKey, Title: "Delete guard", Line: "Delete guard held 31 removals. Apply with: worker once --allow-deletes"}
+	guard := Issue{Key: GuardKey, Group: GuardKey, Title: "Delete guard", Line: "Delete guard held 31 removals. Review with: worker once --dry-run --allow-deletes, then apply with: worker once --allow-deletes"}
 	if got, want := Message([]Issue{guard}), "trakt-stremio-sync: 1 needs attention\n\n• "+guard.Line; got != want {
 		t.Errorf("guard:\n%q\nwant\n%q", got, want)
 	}
@@ -142,9 +142,14 @@ func TestKitsuGuard(t *testing.T) {
 	if want := "trakt-stremio-sync: 1 needs attention\n\n• x"; msg != want {
 		t.Errorf("message:\n%q\nwant\n%q", msg, want)
 	}
-	for key, want := range map[string]bool{"guard": true, "kitsu-guard": true, "kitsu:1": false} {
+	for key, want := range map[string]bool{"guard": true, "kitsu-guard": true, "kitsu:1": false, "sync-failed": false} {
 		if got := IsGuard(key); got != want {
 			t.Errorf("IsGuard(%q) = %v", key, got)
+		}
+	}
+	for key, want := range map[string]bool{"guard": true, "kitsu-guard": true, "sync-failed": true, "kitsu-pass": false} {
+		if got := Unignorable(key); got != want {
+			t.Errorf("Unignorable(%q) = %v", key, got)
 		}
 	}
 }

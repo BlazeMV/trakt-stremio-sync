@@ -107,7 +107,7 @@ func TestNoChangeNoActions(t *testing.T) {
 }
 
 func TestDetectStale(t *testing.T) {
-	prev := store.Snapshot{ID: "x", Ticks: []string{"x:1:1", "x:1:2", "x:1:3"}, TimeOffset: 10, VideoID: "x:1:3"}
+	prev := store.Snapshot{ID: "x", Ticks: []string{"x:1:1", "x:1:2", "x:1:3"}}
 	cur := stremio.Item{ID: "x", State: stremio.State{TimeOffset: 10, VideoID: "x:1:3"}}
 
 	if got := DetectStale(prev, cur, []string{"x:1:3", "x:1:4"}); !slices.Equal(sorted(got), []string{"x:1:1", "x:1:2"}) {
@@ -119,14 +119,14 @@ func TestDetectStale(t *testing.T) {
 	if got := DetectStale(prev, cur, []string{"x:1:3"}); len(got) != 0 {
 		t.Errorf("consecutive-episode untick flagged stale: %v", got)
 	}
-	run := store.Snapshot{ID: "x", Ticks: []string{"x:2:1", "x:2:2", "x:2:3", "x:2:4", "x:2:5"}, TimeOffset: 10, VideoID: "x:1:3"}
+	run := store.Snapshot{ID: "x", Ticks: []string{"x:2:1", "x:2:2", "x:2:3", "x:2:4", "x:2:5"}}
 	if got := DetectStale(run, cur, []string{"x:2:1", "x:2:2"}); len(got) != 0 {
 		t.Errorf("last three episodes unticked flagged stale: %v", got)
 	}
 	if got := DetectStale(run, cur, []string{"x:2:2", "x:2:4", "x:2:5"}); !slices.Equal(sorted(got), []string{"x:2:1", "x:2:3"}) {
 		t.Errorf("gapped pure drop not stale: %v", got)
 	}
-	seasons := store.Snapshot{ID: "x", Ticks: []string{"x:1:1", "x:1:2", "x:2:1", "x:2:2", "x:3:1"}, TimeOffset: 10, VideoID: "x:1:3"}
+	seasons := store.Snapshot{ID: "x", Ticks: []string{"x:1:1", "x:1:2", "x:2:1", "x:2:2", "x:3:1"}}
 	if got := DetectStale(seasons, cur, []string{"x:1:1", "x:1:2", "x:3:1"}); len(got) != 0 {
 		t.Errorf("whole-season untick flagged stale: %v", got)
 	}

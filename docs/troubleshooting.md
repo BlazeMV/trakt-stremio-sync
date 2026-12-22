@@ -37,16 +37,12 @@ The running worker reads `.env` when it's created. After you change `.env` on an
 
 For example, `docker compose ps` there lists the first install's containers, or commands fail with `password authentication failed for user "sync"`.
 
-Same `POSTGRES_PASSWORD` in both `.env` files? Then those commands reached the first install's database, and its worker may be running with the second install's values right now. Before anything else:
-
-1. In the first install's folder, follow **Cycles ran with the wrong account** under [Sync results](#sync-results) from step 1. Its step 1 stops the worker.
-2. If you ran `auth` in the second folder, it replaced the first install's Trakt link: at that fix's step 2, run `auth` in the first folder with the first install's Trakt account.
-3. Then come back here.
+Same `POSTGRES_PASSWORD` in both `.env` files? Then those commands reached the first install's database, and its worker may be running with the second install's values right now. Its cycles fail with `stremio account changed` or `trakt account changed` instead of syncing. If you ran `auth` in the second folder, it replaced the first install's Trakt link: run `auth` in the first folder with the first install's Trakt account.
 
 - Cause: that folder's `.env` has no `COMPOSE_PROJECT_NAME`, so both folders share one compose project: the same containers and database.
 - Fix: add it as [More than one account](setup.md#more-than-one-account) says. Then run `docker compose up -d worker` in the first install's folder, so its containers use its own `.env` again.
 
-**`migrate` or the worker fails with `failed to parse as URL`, or can't connect to Postgres, and `POSTGRES_PASSWORD` isn't hex**
+**`migrate` or the worker fails with `DATABASE_URL doesn't parse as a URL`, or can't connect to Postgres, and `POSTGRES_PASSWORD` isn't hex**
 
 - Cause: compose puts the password into `DATABASE_URL` unescaped, so characters like `@`, `/` or `%` break the URL.
 - Fix: set a hex one, as [First sync](setup.md#first-sync) step 1 shows. Postgres still has the old one, so give it the new one with the `\password` commands in the next entry. Putting the old one back would bring this error back.
@@ -82,10 +78,20 @@ More than one install on this machine? Rule out **Commands in a second install's
 
 ## Accounts
 
-**`stremio datastoreMeta:` followed by an error message and `(code ...)`**
+**`stremio getUser:` or `stremio datastoreMeta:` followed by an error message and `(code ...)`**
 
 - Cause: Stremio refused the request, most likely because `STREMIO_AUTH_KEY` stopped working.
 - Fix: copy a new key as [Stremio](setup.md#stremio) says.
+
+**`stremio account changed` or `trakt account changed`**
+
+Every cycle and dry run fails with it, and nothing syncs.
+
+- Cause: the database remembers the accounts of the first cycle that wasn't a dry run, and this cycle found another one: a key from another Stremio account in `.env`, `auth` run with another Trakt account, or a second install's folder sharing this database (**Commands in a second install's folder act on the first install** in [Startup and config](#startup-and-config)).
+- Fix:
+  - A mistake: put the right key in `.env` and run `docker compose up -d --force-recreate worker`, or run `auth` again with the right Trakt account. The next cycle syncs as before.
+  - You meant to switch accounts: the saved state belongs to the old pair, so start over. `docker compose down -v` deletes the database, Trakt link and ignore list included. Then follow [First sync](setup.md#first-sync) from step 2.
+  - The remembered account is the wrong one, because the first cycle already ran with it: follow **Cycles ran with the wrong account** in [Sync results](#sync-results).
 
 **`trakt: not authorized`**
 
@@ -124,6 +130,11 @@ More than one install on this machine? Rule out **Commands in a second install's
 - Cause: a failed cycle or the delete guard ([`HEALTHCHECK_URL`](configuration.md#environment-variables)); the ping body says which. No pings at all: the worker is down, or its cycles are skipped or stuck.
 - Fix: look up that error on this page. For missing pings, check `docker compose ps` and the log.
 
+**A `sync-failed` alert**
+
+- Cause: every cycle has failed for at least `ALERT_DELAY`. The alert shows the latest error, the same as the `cycle failed` lines in the log.
+- Fix: look up that error on this page. The alert repeats every `ALERT_INTERVAL` until a cycle succeeds.
+
 **`cycle failed` with an error from `cinemeta`, `stremio` or `trakt`, like `cinemeta tt1234567: status 503` or a timeout**
 
 - Cause: that service didn't answer. The main sync needs all three.
@@ -136,7 +147,7 @@ More than one install on this machine? Rule out **Commands in a second install's
 
 **Many marks vanished on one side**
 
-A delete guard with a count close to your whole library, or many `untick` or `remove_trakt` keys in `applying` lines. If a key from another Stremio account or `auth` with another Trakt account caused it, see the next entry instead.
+A delete guard with a count close to your whole library, or many `unmark_stremio` or `remove_trakt` keys in `applying` lines. If a key from another Stremio account or `auth` with another Trakt account caused it, see the next entry instead.
 
 - Cause: one side's library or history was emptied. The worker sees that as un-marks.
 - Fix:
@@ -146,7 +157,7 @@ A delete guard with a count close to your whole library, or many `untick` or `re
 
 **Cycles ran with the wrong account**
 
-You put a key from another Stremio account in `.env`, or ran `auth` with another Trakt account, and cycles ran. Signs: a delete guard, or `applying` lines for titles that aren't yours.
+You put a key from another Stremio account in `.env`, or ran `auth` with another Trakt account, before the first cycle that wasn't a dry run, and cycles ran. Signs: a delete guard, or `applying` lines for titles that aren't yours. Later account changes fail with `account changed` instead ([Accounts](#accounts)).
 
 - Cause: the worker synced this install's state against the other account. The delete guard holds removals over `DELETE_LIMIT`, but adds and marks went through both ways.
 - Fix: don't run `reset-state`, it would keep the other account's marks as yours. Instead:
@@ -156,10 +167,10 @@ You put a key from another Stremio account in `.env`, or ran `auth` with another
      docker compose logs worker > ~/wrong-cycles.log
      ```
      Wrong cycles you ran with `once` logged only to your terminal, so they aren't in this file.
-  2. Put the right key in `.env`, or run `auth` with the right Trakt account.
+  2. Put the right key in `.env`, or run `auth` with the right Trakt account. Then make the worker forget the accounts it remembered from the wrong cycles: `docker compose exec postgres psql -U sync -c 'DELETE FROM meta'`. The next cycle that isn't a dry run remembers the right ones.
   3. Run `docker compose run --rm worker once --dry-run --allow-deletes`. With `--allow-deletes`, removals over `DELETE_LIMIT` show as `would apply` lines too, instead of only in a delete guard warning. Check every change in its `would apply` and `kitsu would apply` lines. Each must do one of these:
-     - undo a wrong-cycle change on your own side: `remove_trakt` for their `add_trakt`, `untick` for their `tick` (the wrong cycles' `applying` and `kitsu applying` lines)
-     - put back what they removed: `add_trakt` for their `remove_trakt`, `tick` for their `untick`
+     - undo a wrong-cycle change on your own side: `remove_trakt` for their `add_trakt`, `unmark_stremio` for their `mark_stremio` (the wrong cycles' `applying` and `kitsu applying` lines)
+     - put back what they removed: `add_trakt` for their `remove_trakt`, `mark_stremio` for their `unmark_stremio`
      - carry something you did yourself, like an episode you un-marked
   4. Fix the rest by hand, so Stremio and Trakt match: marked on both if you watched it, on neither if not. The rest is:
      - any change that fits none of those
@@ -168,7 +179,7 @@ You put a key from another Stremio account in `.env`, or ran `auth` with another
      A wrong cycle can change saved state without logging an `applying` line, so one of your own titles can show up here too. Then run the dry run again.
   5. Once every change checks out, apply them with `docker compose run --rm worker once --allow-deletes`. Then `docker compose up -d --force-recreate worker`. During first setup, do [First sync](setup.md#first-sync) steps 5 to 7 before this step, and go on with its step 8 instead of the recreate.
   6. The dry run never undoes these, so undo them by hand:
-     - changes the wrong cycles made in the other account: their `tick` and `untick` with another Stremio key, their `add_trakt` and `remove_trakt` with another Trakt account
+     - changes the wrong cycles made in the other account: their `mark_stremio` and `unmark_stremio` with another Stremio key, their `add_trakt` and `remove_trakt` with another Trakt account
      - Kitsu marks (`mark` in `kitsu applying` lines)
   7. Titles only the other Stremio account had may now log `skipping library item` with `missing from datastoreMeta` every cycle. To clear that, wait until a dry run shows no `would apply` or `kitsu would apply` lines and no delete guard or `holding removals` warning. Then run `reset-state`: the sides already match, so the next cycle has nothing to add. With Kitsu or MAL entries, check what else it resets first: [Commands](configuration.md#commands).
 
@@ -184,9 +195,9 @@ You put a key from another Stremio account in `.env`, or ran `auth` with another
 - Cause: Cinemeta and Trakt, or the Kitsu addon, list that show's episodes differently: specials, split episodes, other numbering. Or a new episode isn't on both lists yet.
 - Fix: new episodes usually match once both lists have them, and the alert waits `ALERT_DELAY` for that. [Ignore](how-it-works.md#ignoring-issues) the rest, by key or whole show. How episodes match: [Episode matching](how-it-works.md#episode-matching).
 
-**`removal held until the episode list settles`**
+**`removal held: the show's episode lists don't line up`**
 
-The log says `holding removals until the episode mapping settles`.
+The log says `holding removals while episode lists don't line up`.
 
 - Cause: the show's episode lists don't line up, so its removals are held ([Episode matching](how-it-works.md#episode-matching)).
 - Fix: it clears if the lists line up after they're fetched again. If it stays:
@@ -217,7 +228,12 @@ The log may say `trakt does not know these, not recording them`.
 
 - Cause: the Kitsu addon or Cinemeta didn't answer for those entries. `err`, where there is one, says which.
 - Fix: none needed. The main sync isn't affected, and the entries are tried again next cycle ([Kitsu and MAL entries](how-it-works.md#kitsu-and-mal-entries)).
-- One `mal:` id that warns every cycle while the rest sync: the addon answers it with an error, and it's skipped every cycle by design (same link). If every entry warns every cycle, check `KITSU_ADDON_URL`.
+- One `mal:` id that warns every cycle while the rest sync: the addon answers it with an error, and it's skipped every cycle by design (same link). If every entry warns every cycle, see the next entry.
+
+**A `kitsu-addon` alert**
+
+- Cause: every request to the Kitsu addon failed, and no entry had addon data from the last 12 hours, for the whole `ALERT_DELAY`. The `kitsu addon unavailable` and `kitsu entries not refreshed` warnings show the `err`: a `status` of 403 or 429 means the addon refuses or rate-limits the worker, 502 to 504 or a network error means it's down or unreachable.
+- Fix: check `KITSU_ADDON_URL`, and that the addon loads in a browser. Entries the worker fetched before keep syncing from that data until the worker restarts. The rest wait for the addon.
 
 **`kitsu pass skipped this cycle`, `failed=true` or a `kitsu-pass` alert**
 
@@ -228,7 +244,7 @@ The log may say `trakt does not know these, not recording them`.
 
 Find the title's `applying` line ([Reading the logs](#reading-the-logs)):
 
-- The episode is under `tick`: the worker marked it again.
+- The episode is under `mark_stremio`: the worker marked it again.
   - It got a new Trakt play since the last cycle, so watched wins ([Sync rules](how-it-works.md#sync-rules)). Often from a scrobbler, like Stremio's own Trakt integration if it's still connected ([Stremio](setup.md#stremio)). Un-mark it again.
   - Or Stremio's change looked like an outdated copy, for example it also marked another episode ([Sync rules](how-it-works.md#sync-rules)). Un-mark it again on its own.
 - The episode is under `add_trakt`: a device that hadn't synced uploaded an old copy with it still marked. Un-mark it again once that device has synced.
@@ -237,23 +253,23 @@ Find the title's `applying` line ([Reading the logs](#reading-the-logs)):
 
 - Cause: it still has another play on Trakt, and only removing every play un-marks it ([Sync rules](how-it-works.md#sync-rules)). Two scrobblers on one player leave a second play.
 - Fix: remove every play of it on Trakt.
-- If the log says `holding removals until the episode mapping settles`, see that entry above.
+- If the log says `holding removals while episode lists don't line up`, see that entry above.
 
 **A marked episode or movie gets un-marked on both sides**
 
 Find the title's `applying` line ([Reading the logs](#reading-the-logs)):
 
 - Under `remove_trakt`: Stremio dropped the mark in a shape that looks like a deliberate un-mark, for example an outdated copy from a device that hadn't synced ([Sync rules](how-it-works.md#sync-rules)). Mark it watched again.
-- Under `untick`: all its plays were removed on Trakt, by you or another app with access to your Trakt account. Mark it watched again.
+- Under `unmark_stremio`: all its plays were removed on Trakt, by you or another app with access to your Trakt account. Mark it watched again.
 
 Marking it again adds a new play, not the old ones ([Caveats](how-it-works.md#caveats)).
 
-**Episodes you didn't watch are marked, or show as `tick` in a dry run**
+**Episodes you didn't watch are marked, or show as `mark_stremio` in a dry run**
 
 - Cause: Trakt has a play of that episode that you didn't make. Stremio's own Trakt integration may add those on shows Trakt numbers differently ([Stremio](setup.md#stremio)). Or the worker matched the wrong episode.
 - Fix:
   1. Disconnect Stremio's integration, if it's still connected ([Stremio](setup.md#stremio) step 2).
-  2. On Trakt, remove the plays you didn't make. Trakt may list that episode under another season or number: find it by its title or air date. If a cycle already marked the episode in Stremio, removing every play of it un-marks it there on the next cycle ([Sync rules](how-it-works.md#sync-rules)). If the log says `holding removals until the episode mapping settles` for it instead, un-mark it in Stremio by hand.
+  2. On Trakt, remove the plays you didn't make. Trakt may list that episode under another season or number: find it by its title or air date. If a cycle already marked the episode in Stremio, removing every play of it un-marks it there on the next cycle ([Sync rules](how-it-works.md#sync-rules)). If the log says `holding removals while episode lists don't line up` for it instead, un-mark it in Stremio by hand.
   3. If every play on Trakt is one you made, the worker matched the wrong episode: [report a bug](#reporting-a-bug).
 
 **Duplicate plays on Trakt**

@@ -735,10 +735,12 @@ func TestKitsuForeignReadFailureKeepsGuard(t *testing.T) {
 	}
 	line := "Kitsu add guard held 60 Trakt adds. Apply with: worker once --allow-adds"
 	w.db.issues["kitsu-guard"] = alert.State{Key: "kitsu-guard", Group: "kitsu-guard", Line: line}
+	down := "Kitsu addon failed every request this cycle, see the worker log"
+	w.db.issues["kitsu-addon"] = alert.State{Key: "kitsu-addon", Group: "kitsu-addon", Line: down}
 
 	rep := w.mustCycle(Opts{})
 
-	want := []alert.Issue{{Key: "kitsu-guard", Group: "kitsu-guard", Title: "kitsu-guard", Line: line}}
+	want := []alert.Issue{{Key: "kitsu-addon", Group: "kitsu-addon", Title: "kitsu-addon", Line: down}, {Key: "kitsu-guard", Group: "kitsu-guard", Title: "kitsu-guard", Line: line}}
 	if !slices.Equal(rep.Issues, want) {
 		t.Errorf("issues = %+v", rep.Issues)
 	}
@@ -1043,4 +1045,41 @@ func TestKitsuPreWriteFetchFailure(t *testing.T) {
 		t.Error("state saved for an entry not marked in Stremio")
 	}
 	w.wantLogs(`level=WARN msg="kitsu addon unavailable, entries not marked in Stremio this cycle" ids=kitsu:9004` + "\n")
+}
+
+func TestKitsuAddonDownAlerts(t *testing.T) {
+	want := alert.Issue{Key: "kitsu-addon", Group: "kitsu-addon", Title: "Kitsu addon", Line: "Kitsu addon failed every request this cycle, see the worker log"}
+	for _, code := range []int{403, 429, 503} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			w := newWorld(t)
+			w.enableKitsu(50)
+			w.kitsuOnly("kitsu:5", "tt1000005", "Show A")
+			w.kitsuOnly("kitsu:6", "tt1000006", "Show B")
+			w.kitsuOnly("kitsu:7", "tt1000007", "Show C")
+			fail := func(ids ...string) {
+				clear(w.ka.errs)
+				for _, id := range ids {
+					w.ka.errs[id] = fmt.Errorf("kitsu %s: %w", id, &kitsu.StatusError{Code: code})
+				}
+			}
+
+			for i, step := range []struct {
+				failing []string
+				after   time.Duration
+				raised  bool
+			}{
+				{[]string{"kitsu:5", "kitsu:6", "kitsu:7"}, 0, true},
+				{[]string{"kitsu:7"}, 10 * time.Minute, false},
+				{[]string{"kitsu:7"}, 10 * time.Minute, false},
+				{[]string{"kitsu:5", "kitsu:6", "kitsu:7"}, 13 * time.Hour, true},
+			} {
+				fail(step.failing...)
+				w.now = w.now.Add(step.after)
+				rep := w.mustCycle(Opts{})
+				if got := slices.Contains(rep.Issues, want); got != step.raised {
+					t.Errorf("step %d: raised = %v, issues = %+v", i, got, rep.Issues)
+				}
+			}
+		})
+	}
 }

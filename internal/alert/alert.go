@@ -12,9 +12,12 @@ import (
 const (
 	GuardKey      = "guard"
 	KitsuGuardKey = "kitsu-guard"
+	FailedKey     = "sync-failed"
 )
 
 func IsGuard(key string) bool { return key == GuardKey || key == KitsuGuardKey }
+
+func Unignorable(key string) bool { return IsGuard(key) || key == FailedKey }
 
 const (
 	perGroup   = 3
@@ -125,7 +128,7 @@ func units(s string) int {
 }
 
 func bullet(i Issue) string {
-	if IsGuard(i.Key) {
+	if Unignorable(i.Key) {
 		return "• " + i.Line
 	}
 	return "• " + i.Line + "\n  ignore: worker ignore add " + i.Key

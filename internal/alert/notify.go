@@ -25,6 +25,20 @@ type Notifier struct {
 	Log             *slog.Logger
 }
 
+func (n *Notifier) NotifyFailure(ctx context.Context, cause error) error {
+	prev, err := n.Store.Issues(ctx)
+	if err != nil {
+		return err
+	}
+	issues := []Issue{{Key: FailedKey, Group: FailedKey, Title: "Sync", Line: "Sync cycles are failing: " + cause.Error()}}
+	for _, s := range prev {
+		if s.Key != FailedKey {
+			issues = append(issues, Issue{Key: s.Key, Group: s.Group, Title: s.Group, Line: s.Line})
+		}
+	}
+	return n.Notify(ctx, issues)
+}
+
 func (n *Notifier) Notify(ctx context.Context, issues []Issue) error {
 	nowFn := time.Now
 	if n.Now != nil {

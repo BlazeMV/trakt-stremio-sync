@@ -189,3 +189,22 @@ func TestAPIErrorSurfaces(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestUserID(t *testing.T) {
+	var rec recorder
+	reply := `{"result":{"_id":"5f0000000000000000000001","email":"x@example.com"}}`
+	srv := rec.server(t, func(string) string { return reply })
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, AuthKey: "k", HTTP: srv.Client()}
+	id, err := c.UserID(context.Background())
+	if err != nil || id != "5f0000000000000000000001" {
+		t.Errorf("id = %q, err = %v", id, err)
+	}
+	if b := rec.bodies[0]; rec.paths[0] != "/getUser" || string(b["type"]) != `"GetUser"` || string(b["authKey"]) != `"k"` || b["collection"] != nil {
+		t.Errorf("request = %s %v", rec.paths[0], b)
+	}
+	reply = `{"result":{}}`
+	if _, err := c.UserID(context.Background()); err == nil {
+		t.Error("no error for a user without an id")
+	}
+}

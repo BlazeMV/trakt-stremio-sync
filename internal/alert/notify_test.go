@@ -200,3 +200,47 @@ func TestNotifyStoreError(t *testing.T) {
 		t.Errorf("replaced %v, sent %q", st.replaced, snd.texts)
 	}
 }
+
+func TestNotifyFailure(t *testing.T) {
+	old := issue("tt1:1:1", "tt1")
+	st := &fakeStore{issues: seen(25*time.Hour, old)}
+	snd := &fakeSender{}
+	now := notifyNow
+	var log bytes.Buffer
+	n := newNotifier(st, snd, &now, &log)
+	failed := func(cause string) Issue {
+		return Issue{Key: FailedKey, Group: FailedKey, Title: "Sync", Line: "Sync cycles are failing: " + cause}
+	}
+
+	if err := n.NotifyFailure(context.Background(), errors.New("stremio down")); err != nil {
+		t.Fatal(err)
+	}
+	kept := Issue{Key: old.Key, Group: old.Group, Title: old.Group, Line: old.Line}
+	if want := []string{Message([]Issue{kept})}; !slices.Equal(snd.texts, want) {
+		t.Errorf("sent %q, want %q", snd.texts, want)
+	}
+	if s := st.issues[old.Key]; !s.FirstSeen.Equal(notifyNow.Add(-25 * time.Hour)) {
+		t.Errorf("old: %+v", s)
+	}
+	if s := st.issues[FailedKey]; !s.FirstSeen.Equal(now) || s.Line != failed("stremio down").Line {
+		t.Errorf("failure: %+v", s)
+	}
+
+	now = now.Add(25 * time.Hour)
+	if err := n.NotifyFailure(context.Background(), errors.New("trakt down")); err != nil {
+		t.Fatal(err)
+	}
+	if len(snd.texts) != 2 || !strings.Contains(snd.texts[1], "• "+failed("trakt down").Line+"\n") || strings.Contains(snd.texts[1], "ignore add "+FailedKey) {
+		t.Errorf("sent %q", snd.texts)
+	}
+	if s := st.issues[FailedKey]; !s.FirstSeen.Equal(notifyNow) {
+		t.Errorf("failure first seen = %v, want %v", s.FirstSeen, notifyNow)
+	}
+
+	if err := n.Notify(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.issues[FailedKey]; ok {
+		t.Error("failure still open after a good cycle")
+	}
+}

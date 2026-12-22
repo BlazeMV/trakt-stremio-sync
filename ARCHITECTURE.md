@@ -10,13 +10,14 @@ Design notes from when each feature was built: [`.claude/plans/`](.claude/plans/
 - `run` calls `loop`: a cycle at start, then one per `SYNC_INTERVAL`. `loop` also writes the heartbeat file and pings `HEALTHCHECK_URL`.
 - `once` runs one cycle. Its flags become `syncer.Opts`.
 - `locked` takes a Postgres advisory lock (`store.TryLock`) around each cycle and around `reset-state`, so two processes never sync at once.
-- `syncCycle` runs `syncer.Runner.Cycle`, then passes the cycle's issues to `alert.Notifier.Notify`, unless the cycle failed or was a dry run.
+- `syncCycle` runs `syncer.Runner.Cycle`, then passes the cycle's issues to `alert.Notifier.Notify`, unless it was a dry run. A failed cycle goes to `NotifyFailure` instead: a `sync-failed` issue plus the stored ones, unchanged.
 
 ## A cycle in code
 
 `Runner.Cycle` in `internal/syncer/run.go`:
 
 1. `compute` reads both sides and plans:
+   - `checkAccounts`: the Stremio user id and Trakt user uuid must match the ones pinned in `meta`. The first cycle that isn't a dry run pins them.
    - `readStremio`: `datastoreMeta` gives every library item's `_mtime`. Items whose `_mtime` matches `stremio_snapshot` are read from it; the rest are fetched with `datastoreGet` and decoded. Non-IMDb ids go to `readForeign`.
    - Trakt watched shows and movies.
    - `loadMappings`: each show's episode map from `show_map` and `episode_map`, rebuilt with `mapping.Episodes` once older than `mappingTTL`.
@@ -29,7 +30,7 @@ Design notes from when each feature was built: [`.claude/plans/`](.claude/plans/
 2. `apply`, skipped on `--dry-run`:
    - `write`: Trakt removals, Trakt adds, then `writeStremio`, which re-reads each item and leaves any whose `_mtime` moved.
    - `save`: `pair_state`, `stremio_snapshot` and `trakt_missing`, for what was applied. It runs even when `write` fails.
-3. `kitsuPass` (`kitsu.go`), only when `Runner.Kitsu` is set and the steps above didn't fail. If it fails, that's a `kitsu-pass` issue, never an error from `Cycle`. Its pure planning functions (`KitsuMapping`, `PlanKitsuPush`, `KitsuPull`) are in `kitsudiff.go`.
+3. `kitsuPass` (`kitsu.go`), only when `Runner.Kitsu` is set and the steps above didn't fail. If it fails, that's a `kitsu-pass` issue, never an error from `Cycle`. If every addon request fails and no entry was served from a cache younger than `kitsuTTL`, it raises `kitsu-addon`. Its pure planning functions (`KitsuMapping`, `PlanKitsuPush`, `KitsuPull`) are in `kitsudiff.go`.
 4. Issues from every step go out in `Report.Issues`.
 
 ## Packages
@@ -54,12 +55,12 @@ Migrations are `internal/store/migrations/*.sql`, embedded in the binary. `Store
 - `show_map`: IMDb show id to Trakt show id, and when its episodes were last mapped.
 - `episode_map`: Stremio episode id to Trakt episode id, season and number, and how it matched (`tvdb`, `airdate`, `number`).
 - `pair_state`: per movie or episode key, the last agreed watched state and Trakt play count.
-- `stremio_snapshot`: per IMDb library item, the `_mtime`, marks (column `ticks`) and removed flag as last read or written. `time_offset` and `video_id` are saved but not used.
+- `stremio_snapshot`: per IMDb library item, the `_mtime`, marks (column `ticks`) and removed flag as last read or written.
 - `trakt_missing`: keys Trakt returned as `not_found` when added, and when.
 - `ignored`: ignore keys and when they were added.
-- `issues`: open issues that aren't ignored, as of the last cycle that wasn't a dry run and didn't fail, with first-seen and last-alerted times.
+- `issues`: open issues that aren't ignored, as of the last cycle that wasn't a dry run, with first-seen and last-alerted times. A failed cycle only adds or updates `sync-failed`.
 - `kitsu_state`: per Kitsu or MAL entry, its marks, marks not synced yet (`pending`), and the Trakt keys it has seen (`trakt`).
-- `meta`: created by `001_init.sql`, not used.
+- `meta`: key/value. Holds the pinned accounts, `stremio_user` and `trakt_user`.
 
 `Store.Reset` (`reset-state`) empties `pair_state`, `stremio_snapshot`, `trakt_missing`, `issues` and `kitsu_state`.
 
@@ -69,7 +70,7 @@ Each client takes a `BaseURL`; tests point it at an `httptest` server.
 
 ### Stremio
 
-- `internal/stremio` POSTs `datastoreMeta`, `datastoreGet` and `datastorePut` on the `libraryItem` collection, with the auth key in the body ([source](https://github.com/Stremio/stremio-core/blob/5cddc90aa0a4ad28184422963a2aad42b63fe72c/src/types/api/request.rs#L462-L509)).
+- `internal/stremio` POSTs `getUser` for the user id (`_id`), and `datastoreMeta`, `datastoreGet` and `datastorePut` on the `libraryItem` collection, with the auth key in the body ([source](https://github.com/Stremio/stremio-core/blob/5cddc90aa0a4ad28184422963a2aad42b63fe72c/src/types/api/request.rs#L462-L509)).
 - `Meta` accepts an `_mtime` as epoch milliseconds or as a time string.
 - `Item` keeps every JSON field it doesn't know and writes it back.
 - A movie is watched when `state.timesWatched` is above 0 ([source](https://github.com/Stremio/stremio-core/blob/5cddc90aa0a4ad28184422963a2aad42b63fe72c/src/types/library/library_item.rs#L71-L74)).
@@ -89,6 +90,7 @@ Each client takes a `BaseURL`; tests point it at an `httptest` server.
 - POSTs go at least 1 second apart. A 429 is retried after its `Retry-After` (at least 1 second), up to 5 times.
 - History add and remove send episodes by Trakt episode id from `episode_map`, movies by IMDb id. Items an add returns under `not_found` go to `trakt_missing`.
 - Watched lists are paged by `X-Pagination-Page-Count`, up to 200 pages.
+- `UserID` reads `user.ids.uuid` from `GET /users/settings` ([source](https://github.com/trakt/trakt-api/blob/master/projects/api/src/contracts/users/schema/response/settingsResponseSchema.ts)).
 
 ### Kitsu addon
 

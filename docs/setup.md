@@ -58,7 +58,7 @@ What you lose:
 
 Both optional. What gets alerted and when: [Alerts](how-it-works.md#alerts).
 
-Telegram alerts only come from cycles that finish. If every cycle fails, for example after the Stremio key stops working, no alert comes: only the log, `docker compose ps` and the ping's `/fail` show it. Set up the [ping](#healthcheck-ping) to catch that.
+If every cycle fails, for example after the Stremio key stops working, the `sync-failed` alert comes only after `ALERT_DELAY`. The [ping](#healthcheck-ping) catches it sooner, and also catches a worker that stopped.
 
 During first setup, only put the values in `.env`: the last step of [First sync](#first-sync) starts the worker. On an install that's already running, apply them with `docker compose up -d --force-recreate worker`.
 
@@ -139,7 +139,7 @@ Delete `~/dry-run.log` when you're done.
 A line looks like `time=... level=INFO msg="would apply" title="Example Show" id=tt1234567 add_trakt=1:1,1:2`.
 
 - `would apply`: one line per movie or show, with its `title`, `id` and what would change:
-  - `tick` / `untick`: mark watched / un-mark in Stremio.
+  - `mark_stremio` / `unmark_stremio`: mark watched / un-mark in Stremio.
   - `add_trakt` / `remove_trakt`: add to / remove from your Trakt history.
   - Episodes show as `season:episode`, movies as `movie`.
   - `create=hidden`: a new hidden Stremio entry for a title only Trakt has. `keep_alive`: an old removed entry re-saved ([Sync rules](how-it-works.md#sync-rules)).
@@ -147,7 +147,7 @@ A line looks like `time=... level=INFO msg="would apply" title="Example Show" id
   - `mark`: episode numbers (or `movie`) to mark watched on that entry in Stremio.
   - `add_trakt`: Trakt adds, as IMDb keys like `tt1234567:1:5`. They show as `held_trakt` when the [Kitsu add guard](how-it-works.md#kitsu-and-mal-entries) holds them.
 - `cycle done`: counts.
-  - `ticked`, `unticked`: Stremio marks and un-marks.
+  - `marked`, `unmarked`: Stremio marks and un-marks.
   - `added`, `removed`: Trakt adds and removals.
   - `created`, `kept_alive`: hidden entries created, old removed entries re-saved.
   - `unmatched`: episodes and movies with no match on the other side.
@@ -158,12 +158,12 @@ A line looks like `time=... level=INFO msg="would apply" title="Example Show" id
 
 Normal on a first run:
 
-- Many `would apply` lines, with no `untick` or `remove_trakt`: the first cycle only adds ([Sync rules](how-it-works.md#sync-rules)).
+- Many `would apply` lines, with no `unmark_stremio` or `remove_trakt`: the first cycle only adds ([Sync rules](how-it-works.md#sync-rules)).
 - A long unmatched list: specials, split episodes and other numbering differences. Each becomes an [issue](how-it-works.md#alerts). [Ignore](how-it-works.md#ignoring-issues) the ones you don't care about.
 
 Stop before step 8 and look closer if:
 
-- The log has any `untick` or `remove_trakt` key, or a `delete guard` or `holding removals` warning. A first run on a fresh database removes nothing, so this database already holds sync state. Don't start the worker. Check in this order:
+- The log has any `unmark_stremio` or `remove_trakt` key, or a `delete guard` or `holding removals` warning. A first run on a fresh database removes nothing, so this database already holds sync state. Don't start the worker. Check in this order:
   1. Another install on this machine? Run `docker compose ps` here. In any folder but the first install's, also check this `.env` sets its own `COMPOSE_PROJECT_NAME` ([More than one account](#more-than-one-account) step 3). If `ps` lists the other install's worker, or the name is missing, this folder shares its database: see **Commands in a second install's folder act on the first install** in [Troubleshooting](troubleshooting.md#startup-and-config).
   2. The database is left from an earlier setup, and no real cycle (`once` without `--dry-run`, or the worker) ever ran with either of the accounts now in `.env`: `docker compose down -v` deletes that database, Trakt link and ignore list included. Then follow [First sync](#first-sync) from step 2.
   3. Cycles ran before with both accounts now in `.env`, for example setup redone after a break: the removals are un-marks made while it was off. Check them as the [delete guard](how-it-works.md#delete-guard) rule says, and do First sync steps 5 to 7 before you apply any.
@@ -173,7 +173,7 @@ Stop before step 8 and look closer if:
   - If any look wrong, start the worker at step 8 without `--allow-adds`. They stay held while there are more than `KITSU_ADD_LIMIT` of them. Open a [bug report](troubleshooting.md#reporting-a-bug) with them.
 - A `would apply` line, Kitsu ones included, marks something you never watched:
   - Titles you never watched: check the Stremio key and the Trakt account first. Fix `STREMIO_AUTH_KEY`, or run step 3 again logged in to the right Trakt account, then run the dry run again.
-  - Episodes you never watched, on titles you did: see **Episodes you didn't watch are marked, or show as `tick` in a dry run** in [Troubleshooting](troubleshooting.md#sync-results).
+  - Episodes you never watched, on titles you did: see **Episodes you didn't watch are marked, or show as `mark_stremio` in a dry run** in [Troubleshooting](troubleshooting.md#sync-results).
   - A title paired with the wrong show, or a wrong match: there's no way to leave one title out, so don't start the worker. Open a [bug report](troubleshooting.md#reporting-a-bug) with those lines.
 
 Not sure? See [Troubleshooting](troubleshooting.md).
@@ -215,7 +215,7 @@ Either way, once the new install syncs, clean up the old machine: it still holds
 
 ### Removing it
 
-1. In the repo folder, `docker compose down -v` removes the containers and the database, Trakt tokens included. `docker image rm trakt-stremio-sync:local` removes the image, unless another install still uses it.
+1. In the repo folder, `docker compose down -v` removes the containers and the database, Trakt tokens included. `docker image rm trakt-stremio-sync:local` removes the image. In an install with its own `COMPOSE_PROJECT_NAME`, the image is named after it, like `tss2:local`.
 2. On Trakt, revoke the app's access, or delete the API app at https://developer.trakt.tv/apps.
 3. End the Stremio key: log out of the Stremio session you copied it from ([Stremio](#stremio)).
 4. Reconnect Stremio's own Trakt integration, if you want it back.
@@ -245,4 +245,4 @@ For another pair, set up a second install in its own folder, in this order:
 
 From then on, run every command from these docs in that install's own folder.
 
-Both installs build the same image, `trakt-stremio-sync:local`. Updating one changes what the other runs the next time its worker is recreated, so keep both on the same commit and update them together.
+Each install builds its own image, named after its `COMPOSE_PROJECT_NAME`, like `tss2:local`, so you can update one without changing what the other runs.

@@ -1,5 +1,6 @@
-.git
-.env
-.claude
-.superpowers
-bin
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/.DS_Store

@@ -2,7 +2,7 @@ name: trakt-stremio-sync
 
 x-app: &app
   build: .
-  image: trakt-stremio-sync:local
+  image: ${COMPOSE_PROJECT_NAME:-trakt-stremio-sync}:local
   env_file: .env
   environment:
     DATABASE_URL: postgres://sync:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/sync?sslmode=disable

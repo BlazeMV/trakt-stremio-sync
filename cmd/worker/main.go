@@ -27,7 +27,7 @@ import (
 
 const usage = `usage: worker <command>
   migrate                                             apply database migrations
-  auth                                                link Trakt in the browser (paste the code back)
+  auth                                                link Trakt in the browser (paste back the URL it lands on)
   run                                                 sync every SYNC_INTERVAL
   once [--dry-run] [--allow-deletes] [--allow-adds]   one sync cycle
   healthcheck                                         fail if the last good cycle is too old
@@ -186,18 +186,25 @@ func newNotifier(cfg config.Config, st *store.Store, log *slog.Logger) *alert.No
 
 type notifier interface {
 	Notify(ctx context.Context, issues []alert.Issue) error
+	NotifyFailure(ctx context.Context, cause error) error
 }
 
 func syncCycle(ctx context.Context, cycle func(context.Context, syncer.Opts) (syncer.Report, error),
 	n notifier, log *slog.Logger, opts syncer.Opts) (syncer.Report, error) {
 	rep, err := cycle(ctx, opts)
-	if err != nil || opts.DryRun {
+	if opts.DryRun || ctx.Err() != nil {
 		return rep, err
 	}
-	if err := n.Notify(ctx, rep.Issues); err != nil {
-		log.Error("alerts failed", "err", err)
+	var nerr error
+	if err != nil {
+		nerr = n.NotifyFailure(ctx, err)
+	} else {
+		nerr = n.Notify(ctx, rep.Issues)
 	}
-	return rep, nil
+	if nerr != nil {
+		log.Error("alerts failed", "err", nerr)
+	}
+	return rep, err
 }
 
 func locked(ctx context.Context, st *store.Store, fn func() error) error {
@@ -227,7 +234,7 @@ func loop(ctx context.Context, cfg config.Config, log *slog.Logger, cycle func(s
 		case rep.Guarded:
 			logReport(log, rep, false)
 			touch(log, cfg.HeartbeatFile)
-			ping(ctx, log, cfg.HealthcheckURL, true, "delete guard held removals; check the log, then run `once --allow-deletes`")
+			ping(ctx, log, cfg.HealthcheckURL, true, "delete guard held removals; review with `once --dry-run --allow-deletes`, then apply with `once --allow-deletes`")
 		default:
 			logReport(log, rep, false)
 			touch(log, cfg.HeartbeatFile)
@@ -242,7 +249,7 @@ func loop(ctx context.Context, cfg config.Config, log *slog.Logger, cycle func(s
 }
 
 func logReport(log *slog.Logger, rep syncer.Report, titles bool) {
-	log.Info("cycle done", "ticked", rep.Ticked, "unticked", rep.Unticked, "added", rep.Added, "removed", rep.Removed,
+	log.Info("cycle done", "marked", rep.Ticked, "unmarked", rep.Unticked, "added", rep.Added, "removed", rep.Removed,
 		"created", rep.Created, "kept_alive", rep.KeptAlive, "unmatched", rep.Unmatched, "skipped", rep.Skipped, "guarded", rep.Guarded)
 	if rep.Kitsu != (syncer.KitsuReport{}) {
 		k := rep.Kitsu

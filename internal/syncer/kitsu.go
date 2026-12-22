@@ -44,6 +44,7 @@ const (
 	kitsuTTL          = 12 * time.Hour
 	defaultKitsuLimit = 50
 	kitsuPassKey      = "kitsu-pass"
+	kitsuAddonKey     = "kitsu-addon"
 )
 
 func isKitsuID(id string) bool {
@@ -61,6 +62,8 @@ type kitsuRun struct {
 	local   map[string]alert.Issue
 	stopErr error
 	metaErr error
+	asked   int
+	served  int
 	tried   map[string]bool
 	stale   map[string]error
 	skipped map[string]error
@@ -87,7 +90,7 @@ func (c *cycle) kitsuPass(ctx context.Context, a Actions) {
 		c.log.Warn("kitsu pass skipped this cycle", "err", err)
 		c.rep.Kitsu = KitsuReport{Failed: true}
 		c.flag(alert.Issue{Key: kitsuPassKey, Group: kitsuPassKey, Title: "Kitsu sync", Line: "Kitsu sync failed this cycle, see the worker log"})
-		groups := []string{alert.KitsuGuardKey}
+		groups := []string{alert.KitsuGuardKey, kitsuAddonKey}
 		for _, it := range items {
 			groups = append(groups, it.ID)
 		}
@@ -96,6 +99,9 @@ func (c *cycle) kitsuPass(ctx context.Context, a Actions) {
 		return
 	}
 	c.rep.Kitsu = rep
+	if k.asked > 0 && k.served == 0 {
+		k.raise(alert.Issue{Key: kitsuAddonKey, Group: kitsuAddonKey, Title: "Kitsu addon", Line: "Kitsu addon failed every request this cycle, see the worker log"})
+	}
 	maps.Copy(c.issues, k.local)
 }
 
@@ -427,6 +433,8 @@ func (k *kitsuRun) resolve(ctx context.Context, it stremio.Item, bypass bool) (k
 			res = fresh
 			k.Kitsu.cache[key] = res
 		}
+	} else {
+		k.served++
 	}
 	if k.titles[it.ID] == "" && res.meta.Name != "" {
 		k.titles[it.ID] = res.meta.Name
@@ -439,6 +447,7 @@ func (k *kitsuRun) fetch(ctx context.Context, it stremio.Item) (kitsuResolved, b
 		return kitsuResolved{}, false, k.stopErr
 	}
 	k.tried[it.ID] = true
+	k.asked++
 	m, found, err := k.Kitsu.Addon.Meta(ctx, it.Type, it.ID)
 	if err != nil {
 		if se, status := errors.AsType[*kitsu.StatusError](err); !status || se.Code >= 502 {
@@ -446,6 +455,7 @@ func (k *kitsuRun) fetch(ctx context.Context, it stremio.Item) (kitsuResolved, b
 		}
 		return kitsuResolved{}, false, err
 	}
+	k.served++
 	if !found {
 		return kitsuResolved{}, false, nil
 	}

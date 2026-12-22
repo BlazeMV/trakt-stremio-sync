@@ -111,12 +111,18 @@ func TestLoopSkipsWhileSyncRuns(t *testing.T) {
 }
 
 type stubNotifier struct {
-	calls [][]alert.Issue
-	err   error
+	calls    [][]alert.Issue
+	failures []error
+	err      error
 }
 
 func (s *stubNotifier) Notify(_ context.Context, issues []alert.Issue) error {
 	s.calls = append(s.calls, issues)
+	return s.err
+}
+
+func (s *stubNotifier) NotifyFailure(_ context.Context, cause error) error {
+	s.failures = append(s.failures, cause)
 	return s.err
 }
 
@@ -127,24 +133,34 @@ func TestSyncCycleNotify(t *testing.T) {
 		opts        syncer.Opts
 		cycleErr    error
 		notifyErr   error
+		cancelled   bool
 		wantNotify  bool
+		wantFailure bool
 		wantErr     error
 		wantLogLine string
 	}{
-		"ok":          {wantNotify: true},
-		"dryRun":      {opts: syncer.Opts{DryRun: true}},
-		"cycleError":  {cycleErr: errCycle, wantErr: errCycle},
-		"notifyError": {notifyErr: errors.New("db gone"), wantNotify: true, wantLogLine: "alerts failed"},
+		"ok":             {wantNotify: true},
+		"dryRun":         {opts: syncer.Opts{DryRun: true}},
+		"dryRunError":    {opts: syncer.Opts{DryRun: true}, cycleErr: errCycle, wantErr: errCycle},
+		"cycleError":     {cycleErr: errCycle, wantErr: errCycle, wantFailure: true},
+		"cancelled":      {cycleErr: context.Canceled, cancelled: true, wantErr: context.Canceled},
+		"notifyError":    {notifyErr: errors.New("db gone"), wantNotify: true, wantLogLine: "alerts failed"},
+		"failAlertError": {cycleErr: errCycle, notifyErr: errors.New("db gone"), wantErr: errCycle, wantFailure: true, wantLogLine: "alerts failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
 			n := &stubNotifier{err: tc.notifyErr}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelled {
+				cancel()
+			}
 			var gotOpts syncer.Opts
 			cycle := func(_ context.Context, o syncer.Opts) (syncer.Report, error) {
 				gotOpts = o
 				return syncer.Report{Ticked: 1, Issues: issues}, tc.cycleErr
 			}
-			rep, err := syncCycle(context.Background(), cycle, n, slog.New(slog.NewTextHandler(&logs, nil)), tc.opts)
+			rep, err := syncCycle(ctx, cycle, n, slog.New(slog.NewTextHandler(&logs, nil)), tc.opts)
 			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
 				t.Errorf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -156,6 +172,9 @@ func TestSyncCycleNotify(t *testing.T) {
 				t.Errorf("notify calls = %v, want one with %v", n.calls, issues)
 			case !tc.wantNotify && len(n.calls) != 0:
 				t.Errorf("notified: %v", n.calls)
+			}
+			if got := len(n.failures) == 1 && errors.Is(n.failures[0], errCycle); got != tc.wantFailure || len(n.failures) > 1 {
+				t.Errorf("failure alerts = %v, want one: %v", n.failures, tc.wantFailure)
 			}
 			if tc.wantLogLine != "" && !strings.Contains(logs.String(), tc.wantLogLine) {
 				t.Errorf("log = %q, want %q", logs.String(), tc.wantLogLine)
@@ -188,6 +207,24 @@ func TestOnceAllowAdds(t *testing.T) {
 	}
 	if !strings.Contains(usage, "once [--dry-run] [--allow-deletes] [--allow-adds]") {
 		t.Errorf("usage = %q", usage)
+	}
+}
+
+func TestUsageMatchesDocs(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/configuration.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "```\n"+usage+"```\n") {
+		t.Error("docs/configuration.md Commands block differs from usage")
+	}
+}
+
+func TestLogReport(t *testing.T) {
+	var logs bytes.Buffer
+	logReport(slog.New(slog.NewTextHandler(&logs, nil)), syncer.Report{Ticked: 2, Unticked: 1, Added: 3}, false)
+	if want := `msg="cycle done" marked=2 unmarked=1 added=3 `; !strings.Contains(logs.String(), want) {
+		t.Errorf("log = %s, want %s", logs.String(), want)
 	}
 }
 
@@ -233,6 +270,9 @@ func TestIgnoreCommands(t *testing.T) {
 
 	if code, out := runWith(t, vars, "ignore", "add", "guard"); code != 1 || !strings.Contains(out, "can't be ignored") {
 		t.Errorf("add guard: code=%d out=%s", code, out)
+	}
+	if code, out := runWith(t, vars, "ignore", "add", "sync-failed"); code != 1 || !strings.Contains(out, "can't be ignored") {
+		t.Errorf("ignore add sync-failed: code=%d out=%q", code, out)
 	}
 	if code, out := runWith(t, vars, "ignore", "add", "kitsu-guard"); code != 1 || !strings.Contains(out, "can't be ignored") || !strings.Contains(out, "--allow-adds") {
 		t.Errorf("add kitsu-guard: code=%d out=%s", code, out)

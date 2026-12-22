@@ -1,0 +1,40 @@
+{
+  "meta": {
+    "id": "kitsu:9006",
+    "kitsu_id": "9006",
+    "type": "series",
+    "animeType": "TV",
+    "name": "Example Show One Season 2",
+    "slug": "example-show-one-season-2",
+    "description": "Synthetic fixture.",
+    "status": "finished",
+    "videos": [
+      {
+        "id": "kitsu:9006:1",
+        "title": "Episode 1",
+        "released": "2021-07-16T14:00:00.000Z",
+        "season": 1,
+        "episode": 1,
+        "thumbnail": null,
+        "overview": "",
+        "imdb_id": "tt9000008",
+        "imdbSeason": 2,
+        "imdbEpisode": 1
+      },
+      {
+        "id": "kitsu:9006:2",
+        "title": "Episode 2",
+        "released": "2021-07-23T14:00:00.000Z",
+        "season": 1,
+        "episode": 2,
+        "thumbnail": null,
+        "overview": "",
+        "imdb_id": "tt9000008",
+        "imdbSeason": 2,
+        "imdbEpisode": 2
+      }
+    ],
+    "imdb_id": "tt9000008"
+  },
+  "cacheMaxAge": 43200
+}

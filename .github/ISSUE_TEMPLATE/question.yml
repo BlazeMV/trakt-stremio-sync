@@ -1,0 +1,23 @@
+name: Question
+description: Ask about setup or behaviour
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: Redact secrets first, see [Reporting a bug](https://github.com/BlazeMV/trakt-stremio-sync/blob/master/docs/troubleshooting.md#reporting-a-bug).
+    validations:
+      required: true
+  - type: checkboxes
+    id: read-troubleshooting
+    attributes:
+      label: Troubleshooting
+      options:
+        - label: I read [troubleshooting](https://github.com/BlazeMV/trakt-stremio-sync/blob/master/docs/troubleshooting.md)
+          required: true

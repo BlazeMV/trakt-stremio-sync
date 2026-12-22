@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "id": "kitsu:9007",
+    "kitsu_id": "9007",
+    "type": "series",
+    "animeType": "special",
+    "name": "Example Anime Three Special",
+    "slug": "example-anime-three-special",
+    "description": "Synthetic fixture.",
+    "status": "finished",
+    "videos": [
+      {
+        "id": "kitsu:9007",
+        "title": "Episode 1",
+        "released": "2021-04-25T14:15:00.000Z",
+        "season": 1,
+        "episode": 1,
+        "thumbnail": null,
+        "overview": "",
+        "imdb_id": "tt9000003",
+        "imdbSeason": 0,
+        "imdbEpisode": 4
+      }
+    ],
+    "behaviorHints": {
+      "defaultVideoId": "kitsu:9007"
+    },
+    "imdb_id": "tt9000003"
+  },
+  "cacheMaxAge": 43200
+}

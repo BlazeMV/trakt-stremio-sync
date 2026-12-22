@@ -1,0 +1,40 @@
+{
+  "meta": {
+    "id": "kitsu:9004",
+    "kitsu_id": "9004",
+    "type": "series",
+    "animeType": "TV",
+    "name": "Example Anime Two Season 2",
+    "slug": "example-anime-two-season-2",
+    "description": "Synthetic fixture.",
+    "status": "finished",
+    "videos": [
+      {
+        "id": "kitsu:9004:1",
+        "title": "Episode 1",
+        "released": "2020-01-08T15:30:00.000Z",
+        "season": 1,
+        "episode": 1,
+        "thumbnail": null,
+        "overview": "",
+        "imdb_id": "tt9000005",
+        "imdbSeason": 2,
+        "imdbEpisode": 1
+      },
+      {
+        "id": "kitsu:9004:2",
+        "title": "Episode 2",
+        "released": "2020-01-15T15:30:00.000Z",
+        "season": 1,
+        "episode": 2,
+        "thumbnail": null,
+        "overview": "",
+        "imdb_id": "tt9000005",
+        "imdbSeason": 2,
+        "imdbEpisode": 2
+      }
+    ],
+    "imdb_id": "tt9000005"
+  },
+  "cacheMaxAge": 43200
+}

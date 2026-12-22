@@ -1,0 +1,49 @@
+name: trakt-stremio-sync
+
+x-app: &app
+  build: .
+  image: trakt-stremio-sync:local
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://sync:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/sync?sslmode=disable
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: sync
+      POSTGRES_DB: sync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sync -d sync"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    command: ["run"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/worker", "healthcheck"]
+      interval: 1m
+      timeout: 10s
+      start_period: 5m
+      retries: 2
+
+volumes:
+  pgdata:

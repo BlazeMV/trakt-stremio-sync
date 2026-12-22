@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "id": "kitsu:9001",
+    "kitsu_id": "9001",
+    "type": "movie",
+    "animeType": "movie",
+    "name": "Example Movie",
+    "slug": "example-movie",
+    "description": "Synthetic fixture.",
+    "status": "finished",
+    "videos": [
+      {
+        "id": "kitsu:9001",
+        "title": "Episode 1",
+        "released": "2013-03-23T00:00:00.000Z",
+        "season": 1,
+        "episode": 1,
+        "thumbnail": null,
+        "overview": null,
+        "imdb_id": "tt9000011",
+        "imdbSeason": 1,
+        "imdbEpisode": 1
+      }
+    ],
+    "behaviorHints": {
+      "defaultVideoId": "kitsu:9001"
+    },
+    "imdb_id": "tt9000011"
+  },
+  "cacheMaxAge": 43200
+}

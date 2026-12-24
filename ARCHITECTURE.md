@@ -53,7 +53,7 @@ Migrations are `internal/store/migrations/*.sql`, embedded in the binary. `Store
 
 - `trakt_token`: Trakt access and refresh tokens and their expiry. One row.
 - `show_map`: IMDb show id to Trakt show id, and when its episodes were last mapped.
-- `episode_map`: Stremio episode id to Trakt episode id, season and number, and how it matched (`tvdb`, `airdate`, `number`).
+- `episode_map`: Stremio episode id to Trakt episode id, season and number, and how it matched (`tvdb`, `airdate`, `title`, `number`).
 - `pair_state`: per movie or episode key, the last agreed watched state and Trakt play count.
 - `stremio_snapshot`: per IMDb library item, the `_mtime`, marks (column `ticks`) and removed flag as last read or written.
 - `trakt_missing`: keys Trakt returned as `not_found` when added, and when.

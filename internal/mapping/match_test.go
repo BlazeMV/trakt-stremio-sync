@@ -80,6 +80,52 @@ func TestAirDateAmbiguousFallsThrough(t *testing.T) {
 	}
 }
 
+func TestMatchByTitleWithinSameDay(t *testing.T) {
+	day := at("2024-01-05T00:00:00Z")
+	videos := []cinemeta.Video{
+		{ID: "x:3:1", Season: 3, Episode: 1, Name: "First Light", Released: day},
+		{ID: "x:3:2", Season: 3, Episode: 2, Name: "Second Wind", Released: day},
+		{ID: "x:1:1", Season: 1, Episode: 1, Name: "Episode 1", Released: at("2023-01-05T00:00:00Z")},
+		{ID: "x:1:2", Season: 1, Episode: 2, Name: "Episode 2", Released: at("2023-01-05T00:00:00Z")},
+	}
+	eps := []trakt.Episode{
+		{Season: 0, Number: 1, Title: "Episode 1", IDs: trakt.IDs{Trakt: 1}, FirstAired: ptr(at("2023-01-05T02:00:00Z"))},
+		{Season: 0, Number: 2, Title: "Episode 2", IDs: trakt.IDs{Trakt: 2}, FirstAired: ptr(at("2023-01-05T02:00:00Z"))},
+		{Season: 1, Number: 1, Title: "Episode 1", IDs: trakt.IDs{Trakt: 101}, FirstAired: ptr(at("2022-05-02T01:00:00Z"))},
+		{Season: 2, Number: 9, Title: " first light", IDs: trakt.IDs{Trakt: 209}, FirstAired: ptr(at("2024-01-05T01:00:00Z"))},
+		{Season: 2, Number: 10, Title: "Second Wind", IDs: trakt.IDs{Trakt: 210}, FirstAired: ptr(at("2024-01-05T01:00:00Z"))},
+	}
+	ms, uv, ut := Episodes(videos, eps)
+	for video, want := range map[string]int64{"x:3:1": 209, "x:3:2": 210, "x:1:1": 1, "x:1:2": 2} {
+		m, ok := find(ms, video)
+		if !ok || m.TraktEpisodeID != want || m.By != "title" {
+			t.Errorf("%s: match = %+v", video, m)
+		}
+	}
+	if len(uv) != 0 || !slices.Equal(ut, []int64{101}) {
+		t.Errorf("unmatched videos=%v trakt=%v", uv, ut)
+	}
+}
+
+func TestTitleRefusesDuplicatesAndBlanks(t *testing.T) {
+	day := at("2024-01-05T00:00:00Z")
+	videos := []cinemeta.Video{
+		{ID: "x:3:1", Season: 3, Episode: 1, Name: "Pilot", Released: day},
+		{ID: "x:3:2", Season: 3, Episode: 2, Released: day},
+		{ID: "x:3:3", Season: 3, Episode: 3, Name: "Twin", Released: day},
+		{ID: "x:3:4", Season: 3, Episode: 4, Name: "Twin", Released: day},
+	}
+	eps := []trakt.Episode{
+		{Season: 2, Number: 9, Title: "Pilot", IDs: trakt.IDs{Trakt: 209}, FirstAired: ptr(day)},
+		{Season: 2, Number: 10, Title: "Pilot", IDs: trakt.IDs{Trakt: 210}, FirstAired: ptr(day)},
+		{Season: 2, Number: 11, IDs: trakt.IDs{Trakt: 211}, FirstAired: ptr(day)},
+		{Season: 2, Number: 12, Title: "Twin", IDs: trakt.IDs{Trakt: 212}, FirstAired: ptr(day)},
+	}
+	if ms, _, _ := Episodes(videos, eps); len(ms) != 0 {
+		t.Errorf("matches = %+v", ms)
+	}
+}
+
 func TestUnairedStaysUnmatched(t *testing.T) {
 	videos := []cinemeta.Video{{ID: "tt9000008:3:12", Season: 3, Episode: 12, TVDBID: 7000021, Released: at("2023-06-23T14:00:00Z")}}
 	eps := []trakt.Episode{

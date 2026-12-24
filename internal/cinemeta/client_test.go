@@ -2,6 +2,7 @@ package cinemeta
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -79,5 +80,20 @@ func TestVideoIDsOrder(t *testing.T) {
 	want := []string{"x:0:1", "x:1:1a", "x:1:1b", "x:1:2", "x:2:1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("order = %v, want %v", got, want)
+	}
+}
+
+func TestVideoNameFallsBackToTitle(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"title":"First Light"}`:                      "First Light",
+		`{"name":"Second Wind","title":"First Light"}`: "Second Wind",
+	} {
+		var rv rawVideo
+		if err := json.Unmarshal([]byte(in), &rv); err != nil {
+			t.Fatal(err)
+		}
+		if got := rv.video().Name; got != want {
+			t.Errorf("%s: name = %q, want %q", in, got, want)
+		}
 	}
 }

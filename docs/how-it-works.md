@@ -49,7 +49,8 @@ Stremio marks episodes against the episode list of Cinemeta, Stremio's own metad
 
 1. TVDB episode id.
 2. Air date, within a day, only when exactly one episode on each side fits.
-3. Same season and number, unless both air dates exist and are more than 3 days apart.
+3. Air date, within a day, plus the same title, only when exactly one episode on each side fits.
+4. Same season and number, unless both air dates exist and are more than 3 days apart.
 
 - Anything left is never guessed, since a wrong match would mark or remove the wrong episode. It's reported as an [issue](#alerts).
 - Episode lists are cached for 24 hours, and fetched again early (at most every 30 minutes) when something doesn't match.

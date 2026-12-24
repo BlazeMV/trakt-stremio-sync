@@ -38,6 +38,7 @@ type Client struct {
 type rawVideo struct {
 	ID         string          `json:"id"`
 	Name       string          `json:"name"`
+	Title      string          `json:"title"`
 	Season     int             `json:"season"`
 	Episode    *int            `json:"episode"`
 	Number     *int            `json:"number"`
@@ -89,7 +90,7 @@ func (c *Client) Meta(ctx context.Context, typ, id string) (Meta, error) {
 }
 
 func (rv rawVideo) video() Video {
-	v := Video{ID: rv.ID, Name: rv.Name, Season: rv.Season, TVDBID: parseID(rv.TVDBID)}
+	v := Video{ID: rv.ID, Name: cmp.Or(rv.Name, rv.Title), Season: rv.Season, TVDBID: parseID(rv.TVDBID)}
 	switch {
 	case rv.Episode != nil:
 		v.Episode = *rv.Episode

@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"strings"
 	"time"
 
 	"github.com/blazemv/trakt-stremio-sync/internal/cinemeta"
@@ -36,32 +37,38 @@ func Episodes(videos []cinemeta.Video, eps []trakt.Episode) (m []Match, unmatche
 		}
 	}
 
-	candidates := func(vi int) []int {
-		var out []int
-		for ei, e := range eps {
-			if !usedE[ei] && e.FirstAired != nil && sameDay(videos[vi].Released, *e.FirstAired) {
-				out = append(out, ei)
+	sameAirDate := func(vi, ei int) bool {
+		return eps[ei].FirstAired != nil && sameDay(videos[vi].Released, *eps[ei].FirstAired)
+	}
+	pairUnique := func(by string, fits func(vi, ei int) bool) {
+		for vi := range videos {
+			if usedV[vi] {
+				continue
+			}
+			var found []int
+			for ei := range eps {
+				if !usedE[ei] && fits(vi, ei) {
+					found = append(found, ei)
+				}
+			}
+			if len(found) != 1 {
+				continue
+			}
+			n := 0
+			for other := range videos {
+				if !usedV[other] && fits(other, found[0]) {
+					n++
+				}
+			}
+			if n == 1 {
+				pair(vi, found[0], by)
 			}
 		}
-		return out
 	}
-	videosFor := func(ei int) int {
-		n := 0
-		for vi, v := range videos {
-			if !usedV[vi] && sameDay(v.Released, *eps[ei].FirstAired) {
-				n++
-			}
-		}
-		return n
-	}
-	for vi, v := range videos {
-		if usedV[vi] || v.Released.IsZero() {
-			continue
-		}
-		if c := candidates(vi); len(c) == 1 && videosFor(c[0]) == 1 {
-			pair(vi, c[0], "airdate")
-		}
-	}
+	pairUnique("airdate", sameAirDate)
+	pairUnique("title", func(vi, ei int) bool {
+		return sameAirDate(vi, ei) && sameTitle(videos[vi].Name, eps[ei].Title)
+	})
 
 	for vi, v := range videos {
 		if usedV[vi] {
@@ -100,4 +107,9 @@ func sameDay(a, b time.Time) bool {
 	db := b.UTC().Truncate(24 * time.Hour)
 	d := da.Sub(db)
 	return d >= -24*time.Hour && d <= 24*time.Hour
+}
+
+func sameTitle(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && strings.EqualFold(a, b)
 }
